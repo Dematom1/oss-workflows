@@ -191,9 +191,11 @@ class Rules(Repository):
         self.assertEqual(found["new"], EXPECTED)
 
     def test_a_string_method_that_leaves_the_closing_tag_in_is_not_an_escape(self):
-        page = WASTE["src/product-page.tsx"].replace("stringify(product)", "stringify(product).trim()")
-        repo = self.repository(BASE, {"src/product-page.tsx": page, "src/index.js": "import './product-page'\n"})
-        self.assertEqual(self.places(repo)["new"], {("json-ld-script", "src/product-page.tsx:JSON.stringify(product)")})
+        for chain in (".trim()", '.replace(/</g, "\\u003c")'):
+            page = WASTE["src/product-page.tsx"].replace("stringify(product)", "stringify(product)" + chain)
+            repo = self.repository(BASE, {"src/product-page.tsx": page, "src/index.js": "import './product-page'\n"})
+            self.assertEqual(self.places(repo)["new"],
+                             {("json-ld-script", "src/product-page.tsx:JSON.stringify(product)")})
 
     def test_honest_look_alikes_pass(self):
         """Intent: the false alarms the plan measured do not stop a merge."""

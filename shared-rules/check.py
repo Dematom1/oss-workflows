@@ -367,7 +367,8 @@ rule:
   pattern: JSON.stringify($$$ARGS)
   not:
     inside:
-      # A later step of the same method chain that replaces "<".
+      # A later step of the same method chain that replaces "<" with an escape.
+      # The u003c escape needs two backslashes in the source: with one it is "<" again.
       stopBy:
         not:
           any:
@@ -380,7 +381,7 @@ rule:
             regex: '\\.replace(All)?$'
         - has:
             field: arguments
-            regex: '^\\(\\s*(/<|.<)'
+            regex: '(?s)^\\(\\s*(/<|.<).*(\\\\\\\\u003[cC]|&lt;)'
   inside:
     stopBy: end
     any:
