@@ -1,0 +1,3 @@
+test_commands:
+  - run: python test/shared_rules_test.py
+    files: ["test/shared_rules_test.py"]

@@ -32,6 +32,6 @@ jobs:
           package-manager-cache: false
       - run: bash shared-rules/install.sh "$RUNNER_TEMP/shared-rules"
       - run: |
-          KNIP="$PWD/shared-rules/node_modules/.bin/knip" \
-          PATH="$RUNNER_TEMP/shared-rules/bin:$PATH" \
-            "$RUNNER_TEMP/shared-rules/bin/python" test/shared_rules_test.py
+          export KNIP="$PWD/shared-rules/node_modules/.bin/knip"
+          export PATH="$RUNNER_TEMP/shared-rules/bin:$PATH"
+          python test/shared_rules_test.py
