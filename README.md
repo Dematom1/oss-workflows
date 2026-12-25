@@ -30,7 +30,7 @@ node --test test/auto-merge-*.check.mjs
 
 ## Shared rules interface
 
-Reusable workflow: `.github/workflows/shared-rules.yml`. It fails a pull request only for new places of unused code, unrun scripts and tests, and the other rules listed in [shared-rules/README.md](shared-rules/README.md), which also covers the caller, settings and excuses.
+Reusable workflow: `.github/workflows/shared-rules.yml`. It runs on pull requests and merge queues, and fails only for new places of unused code, unrun scripts and tests, and the other rules listed in [shared-rules/README.md](shared-rules/README.md), which also covers the caller, settings and excuses.
 
 ## Weekly release merge interface
 
