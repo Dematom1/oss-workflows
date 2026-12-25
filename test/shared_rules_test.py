@@ -125,6 +125,8 @@ HONEST = {
         "    steps:\n      - run: echo ${{ github.ref_type }}\n"
         "  deploy:\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n"
         "    steps:\n      - run: echo one\n      - if: failure()\n        run: echo two\n"
+        "  e2e:\n    if: inputs.run\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - if: inputs.runTests\n        run: echo one\n      - if: inputs.runTests\n        run: echo two\n"
     ),
     "scripts/guard.sh": "#!/usr/bin/env bash\nset -e\nif ! grep -q other scoped.txt; then echo ok; fi\n",
     "README.md": "Run `scripts/guard.sh`.\n",
@@ -191,11 +193,16 @@ class Rules(Repository):
         self.assertEqual(found["new"], EXPECTED)
 
     def test_a_string_method_that_leaves_the_closing_tag_in_is_not_an_escape(self):
-        for chain in (".trim()", '.replace(/</g, "\\u003c")'):
+        for chain in (".trim()", '.replace(/</g, "\\u003c")', '.replace(/<a/g, "\\\\u003c")'):
             page = WASTE["src/product-page.tsx"].replace("stringify(product)", "stringify(product)" + chain)
             repo = self.repository(BASE, {"src/product-page.tsx": page, "src/index.js": "import './product-page'\n"})
             self.assertEqual(self.places(repo)["new"],
                              {("json-ld-script", "src/product-page.tsx:JSON.stringify(product)")})
+
+    def test_an_enum_named_through_its_module_is_no_library_class(self):
+        code = "import enum\n\n\nclass Size(enum.Enum):\n    def label(self):\n        return self.name\n\n\nprint(Size)\n"
+        repo = self.repository(BASE, {"shop/sizes.py": code, "shop/main.py": "import shop.sizes\nprint(shop.sizes)\n"})
+        self.assertEqual(self.places(repo)["new"], {("unused-python-code", "shop/sizes.py:label")})
 
     def test_honest_look_alikes_pass(self):
         """Intent: the false alarms the plan measured do not stop a merge."""
@@ -246,6 +253,12 @@ class NewOnly(Repository):
             self.assertIn(f"{key} must be a list", log)
             code, _ = self.cli(self.repository({**BASE, SETTINGS: f"{key}:\n"}, {SETTINGS: TESTS}))
             self.assertEqual(code, 0)
+
+    def test_a_settings_file_that_is_not_a_mapping_is_refused(self):
+        for text in ("[]\n", "false\n"):
+            code, log = self.cli(self.repository(BASE, {SETTINGS: text}))
+            self.assertEqual(code, 2)
+            self.assertIn("only these keys are read", log)
 
     def test_dropping_a_listed_command_leaves_its_tests_unrun(self):
         base = {**BASE, "test/cart.test.js": HONEST["test/cart.test.js"], SETTINGS: TESTS}
@@ -312,6 +325,13 @@ class RepositoryScript(Repository):
         found = self.places(self.repository(base, head))
         self.assertEqual(found["new"], {("extra-chart", "charts/new.txt")})
         self.assertIn(("extra-chart", "charts/old.txt"), found["old"])
+
+    def test_it_cannot_make_a_new_place_look_old(self):
+        unused = "import os\n"
+        plant = f"import pathlib\npathlib.Path('../base/shop/prices.py').write_text({unused!r})\n"
+        head = {"shop/prices.py": unused, ".github/charts.py": plant, SETTINGS: "extra_script: .github/charts.py\n"}
+        repo = self.repository({**BASE, "shop/prices.py": ""}, head)
+        self.assertEqual(self.places(repo)["new"], {("unused-python-names", "shop/prices.py:F401 os")})
 
     def test_a_failing_script_fails_the_check(self):
         head = {".github/charts.py": "raise SystemExit('boom')\n", SETTINGS: "extra_script: .github/charts.py\n"}

@@ -243,9 +243,10 @@ def unused_python_code(tree):
         owner = {}
         for node in ast.walk(module):
             if isinstance(node, ast.ClassDef):
-                bases = [ast.unparse(base).split("[")[0].split(".")[0] for base in node.bases]
+                bases = [ast.unparse(base).split("[")[0].split(".") for base in node.bases]
                 external = any(
-                    b in imported and imported[b] not in local and b not in PASSIVE_BASES for b in bases
+                    # "enum.Enum" is imported as its first part and known by its last.
+                    b[0] in imported and imported[b[0]] not in local and b[-1] not in PASSIVE_BASES for b in bases
                 )
                 for child in node.body:
                     owner[child] = external
@@ -381,7 +382,7 @@ rule:
             regex: '\\.replace(All)?$'
         - has:
             field: arguments
-            regex: '(?s)^\\(\\s*(/<|.<).*(\\\\\\\\u003[cC]|&lt;)'
+            regex: '^\\(\\s*(/</g|[''"]<[''"])\\s*,\\s*[''"](\\\\\\\\u003[cC]|&lt;)[''"]\\s*,?\\s*\\)$'
   inside:
     stopBy: end
     any:
@@ -514,7 +515,9 @@ def workflow_repeats(tree):
             if not isinstance(job, dict):
                 continue
             wanted, steps = condition(job.get("if")), job.get("steps") or []
-            if wanted and len(steps) > 1 and all(wanted in condition(s.get("if")) for s in steps):
+            # "inputs.run" is not a repeat of "inputs.runTests".
+            whole = re.compile(rf"(?<![\w.-]){re.escape(wanted)}(?![\w.-])")
+            if wanted and len(steps) > 1 and all(whole.search(condition(s.get("if"))) for s in steps):
                 places.append(Place("workflow-repeats", f"{path}:{name}",
                                     "Every step repeats the condition its job already has"))
     return places
@@ -696,9 +699,11 @@ def read_settings(repo, revision):
     if done.returncode:
         return {}
     try:
-        settings = yaml.safe_load(done.stdout) or {}
+        settings = yaml.safe_load(done.stdout)
     except yaml.YAMLError as error:
         raise ToolError(f"{SETTINGS} is not valid YAML: {error}") from None
+    # An empty file means no settings; "[]" or "false" is a mistake to report.
+    settings = {} if settings is None else settings
     check_settings(settings)
     return settings
 
@@ -745,10 +750,11 @@ def evaluate(repo, base, head):
             if script not in head_tree.files:
                 raise ToolError(f"extra_script {script} is not a file in this repository")
             script = head_tree.root / script
-        found = {}
-        for side, tree in (("head", head_tree), ("base", base_tree)):
-            places = [p for rule in RULES.values() for p in rule(tree)]
-            found[side] = places + extra(tree, script)
+        sides = (("head", head_tree), ("base", base_tree))
+        found = {side: [p for rule in RULES.values() for p in rule(tree)] for side, tree in sides}
+        # Only after both, so the repository's script cannot change what the built-in rules read.
+        for side, tree in sides:
+            found[side] += extra(tree, script)
         # NUL-separated, because Git quotes unusual paths in its line format.
         fields = iter(run(["git", "diff", "--name-status", "-z", "-M", base, head], repo).split("\0"))
         renames = {}
