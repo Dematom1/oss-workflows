@@ -28,6 +28,10 @@ Offline consumers can call `require('./scripts/auto-merge-policy.cjs').evaluateP
 node --test test/auto-merge-*.check.mjs
 ```
 
+## Shared rules interface
+
+Reusable workflow: `.github/workflows/shared-rules.yml`. It runs on pull requests and merge queues, and fails only for new places of unused code, unrun scripts and tests, and the other rules listed in [shared-rules/README.md](shared-rules/README.md), which also covers the caller, settings and excuses.
+
 ## Weekly release merge interface
 
 Reusable workflow: `.github/workflows/merge-release.yml`. Pin `uses` to this repository's full 40-character commit SHA. Pass `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` explicitly as secrets, and grant the caller `contents: read`, `pull-requests: read`, `checks: read`, and `statuses: read` permissions. `dry-run` defaults to `true`; set it to `false` only for a scheduled release caller authorized to merge. The workflow scopes its App token to the calling repository and only merges the single eligible release-please PR whose newest run of every check is green, after rechecking its identity and head SHA. Superseded runs of a check that a newer run replaced do not block.

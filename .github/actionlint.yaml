@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/shared-rules.yml:
+    ignore:
+      # GitHub sets these job properties; actionlint 1.7.12 does not know them yet.
+      - 'property "workflow_(repository|sha)" is not defined'

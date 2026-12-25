@@ -1,0 +1,57 @@
+name: Shared rules
+
+# Deterministic checks against waste, run on a pull request and on its base so
+# that only new places fail. The rules and their settings are described in
+# shared-rules/README.md. The job needs no secrets, and no tool in it executes
+# the caller's code; only the caller's own `extra_script` does, when set.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  shared-rules:
+    name: Shared rules
+    runs-on: >-
+      ${{ fromJSON(
+        !github.event.repository.private && toJSON(vars.CI_RUNNER_HOSTED || 'ubuntu-latest')
+        || vars.CI_RUNNER && toJSON(vars.CI_RUNNER)
+        || '["self-hosted","linux"]') }}
+    timeout-minutes: 10
+    steps:
+      # A pull_request checkout is the merge commit, so its first parent is the
+      # base the pull request would land on.
+      - name: Check out the change and its base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: caller
+          # A queued group can hold several commits above its base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+          persist-credentials: false
+      - name: Check out the rules at this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: tools
+          sparse-checkout: shared-rules
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          ignore-empty-workdir: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install the pinned tools
+        run: bash tools/shared-rules/install.sh "$RUNNER_TEMP/shared-rules"
+      - name: Fail for new places only
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          KNIP="$PWD/tools/shared-rules/node_modules/.bin/knip" \
+          PATH="$RUNNER_TEMP/shared-rules/bin:$PATH" \
+            "$RUNNER_TEMP/shared-rules/bin/python" -I tools/shared-rules/check.py --repo caller --base "$BASE"

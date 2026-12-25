@@ -1,0 +1,7 @@
+{
+  "name": "shared-rules-tools",
+  "private": true,
+  "dependencies": {
+    "knip": "6.58.0"
+  }
+}

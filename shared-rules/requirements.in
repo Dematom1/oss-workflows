@@ -1,0 +1,5 @@
+pyyaml==6.0.5
+ruff==0.17.8
+vulture==2.16
+ast-grep-cli==0.51.4
+shellcheck-py==0.12.0.1
