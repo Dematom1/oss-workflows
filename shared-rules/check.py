@@ -376,13 +376,22 @@ rule:
             - kind: member_expression
             - kind: call_expression
       kind: call_expression
-      all:
-        - has:
-            field: function
-            regex: '\\.replace(All)?$'
-        - has:
-            field: arguments
-            regex: '^\\(\\s*(/</g|[''"]<[''"])\\s*,\\s*[''"](\\\\\\\\u003[cC]|&lt;)[''"]\\s*,?\\s*\\)$'
+      # A string pattern replaces only the first "<" unless the method is replaceAll.
+      any:
+        - all:
+            - has:
+                field: function
+                regex: '\\.replace(All)?$'
+            - has:
+                field: arguments
+                regex: '^\\(\\s*/</g\\s*,\\s*[''"](\\\\\\\\u003[cC]|&lt;)[''"]\\s*,?\\s*\\)$'
+        - all:
+            - has:
+                field: function
+                regex: '\\.replaceAll$'
+            - has:
+                field: arguments
+                regex: '^\\(\\s*[''"]<[''"]\\s*,\\s*[''"](\\\\\\\\u003[cC]|&lt;)[''"]\\s*,?\\s*\\)$'
   inside:
     stopBy: end
     any:
