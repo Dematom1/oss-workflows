@@ -36,11 +36,11 @@ A public repository runs on `vars.CI_RUNNER_HOSTED`, or `ubuntu-latest` when uns
 | `workflow-repeats` | a workflow run for both `main` and its tags, or every step repeating its job's `if` | `file:job` |
 | `shell-negation` | shellcheck SC2251, a `!` line that cannot fail | `file:line text` |
 
-A place carries no line number, so moving code or renaming a file does not make an old place new. Removing the last use of something does: that place is new.
+A place carries no line number, so moving code or renaming a file does not make an old place new. Removing the last use of something does: that place is new. A `json-ld-script` or `shell-negation` place carries the flagged text, so rewriting that text makes it new.
 
 What the rules leave alone on purpose:
 
-- Functions with a decorator, and methods of a class built on an imported library class, because a framework or library calls them.
+- Functions with a decorator, and methods of a class built on an imported library class, because a framework or library calls them. Decorators such as `staticmethod` and `property`, and bases such as `Enum`, `ABC` and `BaseModel`, give no such exemption.
 - In test files, an import of a `Test...` or `...Tests` class, which the test runner collects. An import of `__version__`.
 - Test folders, fixtures and `evals/` samples for unused code and scripts. `migrations/`, `charts/`, git hook folders, `__init__.py`, `__main__.py`, `main.py`, `setup.py` and `manage.py` for scripts.
 - A workflow that reads the tag (`refs/tags`, `ref_type` or a semver tag pattern), because it does different work for a tag.
@@ -52,7 +52,7 @@ The tools' own inline ignore comments, such as `# noqa` and `# shellcheck disabl
 All keys in `.github/shared-rules.yml` are optional. Patterns are relative to the repository root and take `**` and `{a,b}`.
 
 ```yaml
-# A test file is covered when a command here matches it and a workflow contains that command.
+# A test file is covered when a command here matches it and a `run` script or action input in a workflow contains that command.
 test_commands:
   - run: npm test
     files: ["test/**/*.test.js"]

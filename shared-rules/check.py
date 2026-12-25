@@ -316,11 +316,25 @@ def strings(value):
             yield from strings(child)
 
 
+def commands(workflow):
+    """What a workflow may execute: run scripts and action inputs, not names, conditions or comments."""
+    if isinstance(workflow, dict):
+        for key, value in workflow.items():
+            if key in ("run", "with"):
+                for text in strings(value):
+                    yield " ".join(" ".join(line for line in text.splitlines() if not line.lstrip().startswith("#")).split())
+            else:
+                yield from commands(value)
+    elif isinstance(workflow, list):
+        for child in workflow:
+            yield from commands(child)
+
+
 def unrun_tests(tree):
     tests = [p for p in tree.own_files() if RUNNABLE_TEST.search(p) and not FIXTURE.search(p)]
     if not tests:
         return []
-    ran = [" ".join(s.split()) for p in workflow_files(tree) for s in strings(load_yaml(tree, p))]
+    ran = [text for p in workflow_files(tree) for text in commands(load_yaml(tree, p))]
     globs = []
     for command in tree.settings.get("test_commands", []):
         wanted = " ".join(command["run"].split())
@@ -353,7 +367,20 @@ rule:
   pattern: JSON.stringify($$$ARGS)
   not:
     inside:
-      kind: member_expression
+      # A later step of the same method chain that replaces "<".
+      stopBy:
+        not:
+          any:
+            - kind: member_expression
+            - kind: call_expression
+      kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: '\\.replace(All)?$'
+        - has:
+            field: arguments
+            regex: '^\\(\\s*(/<|.<)'
   inside:
     stopBy: end
     any:
@@ -687,6 +714,9 @@ def check_settings(settings):
     for key in ("entry_files", "name_prefixes"):
         if not words(settings.get(key, [])):
             fail(f"{key} must be a list of non-empty strings")
+    for key in ("test_commands", "excuses"):
+        if not isinstance(settings.get(key, []), list):
+            fail(f"{key} must be a list")
     for command in settings.get("test_commands", []):
         if not (isinstance(command, dict) and set(command) == {"run", "files"}
                 and words([command["run"]]) and words(command["files"])):
@@ -718,12 +748,16 @@ def evaluate(repo, base, head):
         for side, tree in (("head", head_tree), ("base", base_tree)):
             places = [p for rule in RULES.values() for p in rule(tree)]
             found[side] = places + extra(tree, script)
+        # NUL-separated, because Git quotes unusual paths in its line format.
+        fields = iter(run(["git", "diff", "--name-status", "-z", "-M", base, head], repo).split("\0"))
         renames = {}
-        for line in run(["git", "-c", "core.quotepath=false", "diff", "--name-status", "-M", base, head],
-                        repo).splitlines():
-            status, *paths = line.split("\t")
-            if status.startswith("R"):
-                renames[paths[0]] = paths[1]
+        for status in fields:
+            if status.startswith(("R", "C")):
+                old, new = next(fields), next(fields)
+                if status.startswith("R"):
+                    renames[old] = new
+            elif status:
+                next(fields)
 
     def moved(place):
         path, separator, name = place.partition(":")

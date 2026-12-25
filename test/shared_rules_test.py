@@ -190,6 +190,11 @@ class Rules(Repository):
         found = self.places(self.repository({**BASE, SETTINGS: TESTS}, WASTE))
         self.assertEqual(found["new"], EXPECTED)
 
+    def test_a_string_method_that_leaves_the_closing_tag_in_is_not_an_escape(self):
+        page = WASTE["src/product-page.tsx"].replace("stringify(product)", "stringify(product).trim()")
+        repo = self.repository(BASE, {"src/product-page.tsx": page, "src/index.js": "import './product-page'\n"})
+        self.assertEqual(self.places(repo)["new"], {("json-ld-script", "src/product-page.tsx:JSON.stringify(product)")})
+
     def test_honest_look_alikes_pass(self):
         """Intent: the false alarms the plan measured do not stop a merge."""
         found = self.places(self.repository(BASE, HONEST))
@@ -202,13 +207,13 @@ class NewOnly(Repository):
     def test_old_places_pass_when_the_change_is_elsewhere_or_moves_them(self):
         base = {**BASE, **WASTE, SETTINGS: TESTS}
         head = {"infra/main.tf": None, "infra/variables.tf": WASTE["infra/main.tf"],
-                "scripts/backfill-prices.sh": None, "scripts/backfill-all.sh": WASTE["scripts/backfill-prices.sh"],
+                "scripts/backfill-prices.sh": None, 'scripts/backfill-"all".sh': WASTE["scripts/backfill-prices.sh"],
                 "src/index.js": "console.log('shop open')\n"}
         repo = self.repository(base, head)
         found = self.places(repo)
         self.assertEqual(found["new"], set())
         self.assertLessEqual(
-            {("unused-terraform", 'infra/variables.tf:variable "region"'), ("unrun-scripts", "scripts/backfill-all.sh")},
+            {("unused-terraform", 'infra/variables.tf:variable "region"'), ("unrun-scripts", 'scripts/backfill-"all".sh')},
             found["old"],
         )
         code, _ = self.cli(repo)
@@ -232,13 +237,23 @@ class NewOnly(Repository):
         code, _ = self.cli(repo)
         self.assertEqual(code, 0)
 
+    def test_an_empty_settings_list_is_refused_with_its_name_and_can_be_repaired(self):
+        for key in ("test_commands", "excuses"):
+            code, log = self.cli(self.repository(BASE, {SETTINGS: f"{key}:\n"}))
+            self.assertEqual(code, 2)
+            self.assertIn(f"{key} must be a list", log)
+            code, _ = self.cli(self.repository({**BASE, SETTINGS: f"{key}:\n"}, {SETTINGS: TESTS}))
+            self.assertEqual(code, 0)
+
     def test_dropping_a_listed_command_leaves_its_tests_unrun(self):
         base = {**BASE, "test/cart.test.js": HONEST["test/cart.test.js"], SETTINGS: TESTS}
         repo = self.repository(base, {SETTINGS: "test_commands: []\n"})
         self.assertEqual(self.places(repo)["new"], {("unrun-tests", "test/cart.test.js")})
 
     def test_a_listed_command_no_workflow_runs_covers_nothing(self):
-        head = {"test/cart.test.js": HONEST["test/cart.test.js"], SETTINGS: TESTS.replace("npm test", "npm run e2e")}
+        mentions = CI.replace("- run: npm test", "- name: npm run e2e\n        run: |\n          # npm run e2e\n          npm test")
+        head = {"test/cart.test.js": HONEST["test/cart.test.js"], SETTINGS: TESTS.replace("npm test", "npm run e2e"),
+                ".github/workflows/ci.yml": mentions}
         repo = self.repository(BASE, head)
         self.assertEqual(self.places(repo)["new"], {("unrun-tests", "test/cart.test.js")})
 

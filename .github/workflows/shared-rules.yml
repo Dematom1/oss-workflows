@@ -27,7 +27,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: caller
-          fetch-depth: 2
+          # A queued group can hold several commits above its base.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
       - name: Check out the rules at this workflow's own version
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +49,9 @@ jobs:
       - name: Install the pinned tools
         run: bash tools/shared-rules/install.sh "$RUNNER_TEMP/shared-rules"
       - name: Fail for new places only
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
           KNIP="$PWD/tools/shared-rules/node_modules/.bin/knip" \
           PATH="$RUNNER_TEMP/shared-rules/bin:$PATH" \
-            "$RUNNER_TEMP/shared-rules/bin/python" -I tools/shared-rules/check.py --repo caller
+            "$RUNNER_TEMP/shared-rules/bin/python" -I tools/shared-rules/check.py --repo caller --base "$BASE"
