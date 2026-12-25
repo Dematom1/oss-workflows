@@ -384,6 +384,40 @@ class RepositoryScript(Repository):
         self.assertIn("boom", log)
 
 
+@unittest.skipUnless(sys.platform == "linux", "only Linux enforces an address space limit")
+class ImportLinks(Repository):
+    """Intent: "reads frontend import links on the private runner, or fails loudly when it cannot"."""
+
+    # Without its extension, so only knip can tell that the import names the file.
+    LINKED = {"src/index.js": "import './banner'\n", "src/banner.js": "console.log('sale')\n"}
+
+    def limited_knip(self, first=""):
+        """The real knip under a limit that its 6 GiB parser buffer cannot fit in."""
+        real = Path(os.environ["KNIP"]).absolute()
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        modules = Path(holder.name)
+        (modules / "knip").symlink_to(real.parent.parent / "knip")
+        knip = modules / ".bin" / "knip"
+        knip.parent.mkdir()
+        knip.write_text(f'#!/bin/sh\nulimit -v {6 * 1024 * 1024} || exit 9\n{first}\nexec "{real}" "$@"\n', encoding="utf-8")
+        knip.chmod(0o755)
+        return mock.patch.dict(os.environ, {"KNIP": str(knip)})
+
+    def test_an_imported_file_passes_and_an_unused_one_fails_with_little_address_space(self):
+        repo = self.repository(BASE, {**self.LINKED, "src/unused.js": "console.log('unused')\n"})
+        with self.limited_knip():
+            self.assertEqual(self.places(repo)["new"], {("unused-js-files", "src/unused.js")})
+
+    def test_a_knip_that_reads_no_links_stops_the_check(self):
+        repo = self.repository(BASE, self.LINKED)
+        with self.limited_knip(first="unset KNIP_DISABLE_RAW_TRANSFER"):
+            code, log = self.cli(repo)
+        self.assertEqual(code, 2)
+        self.assertIn("knip read no import links in package.json", log)
+        self.assertNotIn("src/banner.js", log)
+
+
 class NoRepositoryCode(Repository):
     """Intent: "Tools ... run no repository code"."""
 

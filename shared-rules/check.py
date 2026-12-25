@@ -607,6 +607,10 @@ def tflint_places(tree, folders):
     return places
 
 
+# Put beside each package's own files while knip runs, so knip itself shows whether it follows an import.
+PROBE = "shared-rules-import-probe"
+
+
 def knip_plugins(knip):
     names = (knip.parent.parent / "knip/dist/types/PluginNames.js").read_text(encoding="utf-8")
     return re.findall(r"'([^']+)'", names)
@@ -654,6 +658,11 @@ def unused_js_files(tree):
                     entries.append(glob[len(package.as_posix()) + 1:])
                 elif glob.startswith("**/"):
                     entries.append(glob)
+            probe = copy / package / PROBE
+            probe.mkdir()
+            (probe / "importer.js").write_text("import './imported.js'\n", encoding="utf-8")
+            (probe / "imported.js").write_text("console.log('imported')\n", encoding="utf-8")
+            entries.append(f"{PROBE}/importer.js")
             config = copy / package / "shared-rules.knip.json"
             config.write_text(json.dumps({
                 **off, "entry": entries, "project": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
@@ -662,12 +671,18 @@ def unused_js_files(tree):
             out = run(
                 [str(knip), "--config", config.name, "--include", "files", "--reporter", "json", "--no-exit-code",
                  "--no-config-hints"],
-                copy / package, env={"PATH": os.environ["PATH"], "HOME": str(copy)},
+                copy / package,
+                # knip's faster way to read a file reserves 6 GiB of address space. Where that
+                # fails, knip hides the error and reports every imported file as unused.
+                env={"PATH": os.environ["PATH"], "HOME": str(copy), "KNIP_DISABLE_RAW_TRANSFER": "1"},
             )
             config.unlink()
-            for issue in json.loads(out)["issues"]:
-                if issue.get("files"):
-                    flagged.add((package / issue["file"]).as_posix())
+            shutil.rmtree(probe)
+            unused = {issue["file"] for issue in json.loads(out)["issues"] if issue.get("files")}
+            if f"{PROBE}/imported.js" in unused:
+                raise ToolError(f"knip read no import links in {package / 'package.json'}, "
+                                "so it would report imported files as unused")
+            flagged.update((package / file).as_posix() for file in unused)
 
     places = []
     others = [p for p in tree.own_files()
