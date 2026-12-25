@@ -1,0 +1,37 @@
+name: Shared rules self-test
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/shared-rules*.yml
+      - shared-rules/**
+      - test/shared_rules_test.py
+
+permissions:
+  contents: read
+
+jobs:
+  # This repository's own pull request, checked by the rules as it changes them.
+  shared-rules:
+    uses: ./.github/workflows/shared-rules.yml
+
+  tests:
+    name: Shared rules tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          ignore-empty-workdir: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: bash shared-rules/install.sh "$RUNNER_TEMP/shared-rules"
+      - run: |
+          KNIP="$PWD/shared-rules/node_modules/.bin/knip" \
+          PATH="$RUNNER_TEMP/shared-rules/bin:$PATH" \
+            "$RUNNER_TEMP/shared-rules/bin/python" test/shared_rules_test.py
