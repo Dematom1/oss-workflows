@@ -76,6 +76,11 @@ EXPECTED = {
     ("shell-negation", "scripts/check-scope.sh:! grep -q other scoped.txt"),
 }
 
+# What git-crypt commits for a file holding: region = "ca-west-1"
+ENCRYPTED = (
+    b'\x00GITCRYPT\x00\xcfF-\xd7\xf5T\xde\x82\xd5\x11\xb7\xe9\xb3l\x04\xef\x88\xc8\xdd\x99\xb7\xf0\xc3$k"\xe9\xa3\x97\xb8;\x7f\x99'
+)
+
 # Shapes the plan's measurement found flagged by mistake, and their near neighbours.
 HONEST = {
     "shop/__init__.py": "from shop.version import __version__\n",
@@ -153,7 +158,7 @@ def commit(repo, files):
             path.unlink()
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
     git(repo, "add", "-A", "-f")
     git(repo, "commit", "--allow-empty", "-m", "change")
 
@@ -209,6 +214,31 @@ class Rules(Repository):
         """Intent: the false alarms the plan measured do not stop a merge."""
         found = self.places(self.repository(BASE, HONEST))
         self.assertEqual(found["new"], set())
+
+
+class EncryptedTerraform(Repository):
+    """Intent: report "unused Terraform variables, locals and providers in a repository whose .tfvars files are
+    git-crypt encrypted, instead of one unreadable place per root"."""
+
+    USED = 'variable "region" {}\n\noutput "region" {\n  value = var.region\n}\n'
+
+    def test_new_unused_declarations_beside_encrypted_values_are_new(self):
+        base = {
+            **BASE, "infra/main.tf": self.USED, "infra/old.tf": 'variable "zone" {}\n',
+            "infra/terraform.tfvars": ENCRYPTED, "infra/prod.auto.tfvars.json": ENCRYPTED,
+        }
+        head = {"infra/extra.tf": (
+            'variable "size" {}\n\nlocals {\n  tier = "small"\n}\n\n'
+            'terraform {\n  required_providers {\n    random = {\n      source = "hashicorp/random"\n    }\n  }\n}\n'
+        )}
+        found = self.places(self.repository(base, head))
+        self.assertEqual(found["new"], {
+            ("unused-terraform", 'infra/extra.tf:variable "size"'),
+            ("unused-terraform", "infra/extra.tf:local.tier"),
+            ("unused-terraform",
+             "infra/extra.tf:provider 'random' is declared in required_providers but not used by the module"),
+        })
+        self.assertEqual(found["old"], {("unused-terraform", 'infra/old.tf:variable "zone"')})
 
 
 class NewOnly(Repository):
@@ -326,6 +356,19 @@ class RepositoryScript(Repository):
         found = self.places(self.repository(base, head))
         self.assertEqual(found["new"], {("extra-chart", "charts/new.txt")})
         self.assertIn(("extra-chart", "charts/old.txt"), found["old"])
+
+    def test_it_reads_the_encrypted_values_the_terraform_rule_sets_aside(self):
+        script = (
+            "import json, pathlib\n"
+            "for path in pathlib.Path('infra').glob('*.tfvars'):\n"
+            "    print(json.dumps({'rule': 'values', 'place': path.as_posix(), 'message': path.read_bytes().hex()}))\n"
+        )
+        head = {"infra/terraform.tfvars": ENCRYPTED, ".github/values.py": script,
+                SETTINGS: "extra_script: .github/values.py\n"}
+        base = {**BASE, "infra/main.tf": 'terraform {\n  required_version = ">= 1.9"\n}\n'}
+        result = check.evaluate(self.repository(base, head), "HEAD^1", "HEAD")
+        self.assertEqual([(p.place, p.message) for p in result["new"]],
+                         [("infra/terraform.tfvars", ENCRYPTED.hex())])
 
     def test_it_cannot_make_a_new_place_look_old(self):
         unused = "import os\n"

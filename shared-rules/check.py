@@ -555,11 +555,32 @@ def shell_negation(tree):
     return places
 
 
+GIT_CRYPT_HEADER = b"\0GITCRYPT\0"
+
+
 def unused_terraform(tree):
     folders = sorted({PurePosixPath(p).parent.as_posix() for p in tree.own_files(".tf")
                       if ".terraform" not in p.split("/")})
     if not folders:
         return []
+    # tflint loads a folder's .tfvars and reads nothing there when one is
+    # ciphertext. A value never decides whether a declaration is used, so the
+    # encrypted ones are set aside for tflint and put back for whatever reads the tree next.
+    encrypted = {}
+    for path in tree.own_files(".tfvars", ".tfvars.json"):
+        file = tree.root / path
+        content = file.read_bytes()
+        if content.startswith(GIT_CRYPT_HEADER):
+            encrypted[file] = content
+            file.unlink()
+    try:
+        return tflint_places(tree, folders)
+    finally:
+        for file, content in encrypted.items():
+            file.write_bytes(content)
+
+
+def tflint_places(tree, folders):
     places = []
     with tempfile.NamedTemporaryFile("w", suffix=".hcl") as config:
         # The repository's own .tflint.hcl can name plugin binaries to run.
