@@ -193,7 +193,8 @@ class Rules(Repository):
         self.assertEqual(found["new"], EXPECTED)
 
     def test_a_string_method_that_leaves_the_closing_tag_in_is_not_an_escape(self):
-        for chain in (".trim()", '.replace(/</g, "\\u003c")', '.replace(/<a/g, "\\\\u003c")', '.replace("<", "\\\\u003c")'):
+        for chain in (".trim()", '.replace(/</g, "\\u003c")', '.replace(/<a/g, "\\\\u003c")', '.replace("<", "\\\\u003c")',
+                      '.replace(/</g, "\\\\u003c<")'):
             page = WASTE["src/product-page.tsx"].replace("stringify(product)", "stringify(product)" + chain)
             repo = self.repository(BASE, {"src/product-page.tsx": page, "src/index.js": "import './product-page'\n"})
             self.assertEqual(self.places(repo)["new"],
