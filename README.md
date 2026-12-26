@@ -5,7 +5,7 @@ Callers outside Dematom1, including `dematom-labs/workflows`, use the same inter
 
 ## Contribution checks interface
 
-Reusable workflow: `.github/workflows/contribution-checks.yml`. Call it from a thin caller workflow that owns `pull_request` events and concurrency. Include `opened`, `synchronize`, `reopened`, and `edited` so title/body edits rerun checks. Pin `uses` to this repository's full 40-character commit SHA. Pass `release-bot-login` as the exact release App bot login; leave it empty when no release-PR exemption is configured. The workflow emits terminal checks for PR title, no-mistakes attestation, and generated-file protection. It uses read-only permissions and does not check out caller code. The caller must grant at least `contents: read` and `pull-requests: read`.
+Reusable workflow: `.github/workflows/contribution-checks.yml`. Call it from a thin caller workflow that owns `pull_request` events and concurrency. Include `opened`, `synchronize`, `reopened`, and `edited` so title/body edits rerun checks. Pin `uses` to this repository's full 40-character commit SHA. Pass `release-bot-login` as the exact release App bot login; leave it empty when no release-PR exemption is configured. The workflow emits terminal checks for PR title and generated-file protection. It uses read-only permissions and does not check out caller code. The caller must grant at least `contents: read` and `pull-requests: read`.
 
 The non-required `Auto-merge policy (shadow)` job is advisory only. See [Standalone shadow interface](#standalone-shadow-interface) for its policy, safety limits, and reusable workflow contract.
 
@@ -152,9 +152,8 @@ It uses the same release age, weekly schedule, grouping, and major-update review
 The manager restriction (`npm` or `gomod`) keeps the pilot within the dependency-file allowlist.
 The generic preset alone does not authorize Action or workflow updates through a dependency-only gate.
 
-The caller's existing "PR must be raised via no-mistakes" check remains required.
-Its dependency-only Renovate path must check the entire caller workflow's successful `pull_request` run on the current PR head SHA, repository, and workflow identity.
-Skipped, stale, failed, cancelled, missing, or timed-out runs fail the gate. Other authors retain the signed no-mistakes path.
+The dependency-only Renovate path must check the entire caller workflow's successful `pull_request` run on the current PR head SHA, repository, and workflow identity.
+Skipped, stale, failed, cancelled, missing, or timed-out runs fail the gate.
 Ruleset changes belong to operations through Terraform on main, without a new bypass actor.
 
 Adoption is limited to one pilot until its PR and first real Renovate result receive approval for rollout.
