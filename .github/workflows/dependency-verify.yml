@@ -2,8 +2,8 @@
 # Workflow: Dematom1/oss-workflows/.github/workflows/dependency-verify.yml@<SHA>
 # Preset: github>Dematom1/oss-workflows//renovate/axi#<SHA> (.json is appended).
 # Pin both references to the same immutable shared-host SHA.
-# Require the caller workflow's success on the current PR SHA in the no-mistakes
-# gate; no exemption based only on an author/check name. No ruleset/bypass changes.
+# Require the caller workflow's success on the current PR SHA; no exemption
+# based only on an author/check name. No ruleset/bypass changes.
 # Caller commands are supplied by the reviewed caller workflow; PR metadata never supplies commands.
 # Scope rejects workflow changes. Commands run only in read-only, credential-free pull_request jobs.
 # install/build/test/smoke are required; smoke MUST use real binaries read-only.
