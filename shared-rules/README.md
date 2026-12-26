@@ -45,6 +45,8 @@ What the rules leave alone on purpose:
 - Test folders, fixtures and `evals/` samples for unused code and scripts. `migrations/`, `charts/`, git hook folders, `__init__.py`, `__main__.py`, `main.py`, `setup.py` and `manage.py` for scripts.
 - A workflow that reads the tag (`refs/tags`, `ref_type` or a semver tag pattern), because it does different work for a tag.
 
+An encrypted `.tfvars` file does not hide a Terraform folder: `unused-terraform` skips the values git-crypt sealed and reads the declarations beside them. A folder it still cannot read shows as `folder:unreadable`.
+
 The tools' own inline ignore comments, such as `# noqa` and `# shellcheck disable=`, still work. They do not appear in the result.
 
 ## Settings and excuses
