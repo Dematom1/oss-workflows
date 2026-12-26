@@ -410,12 +410,18 @@ class ImportLinks(Repository):
             self.assertEqual(self.places(repo)["new"], {("unused-js-files", "src/unused.js")})
 
     def test_a_knip_that_reads_no_links_stops_the_check(self):
-        repo = self.repository(BASE, self.LINKED)
-        with self.limited_knip(first="unset KNIP_DISABLE_RAW_TRANSFER"):
-            code, log = self.cli(repo)
-        self.assertEqual(code, 2)
-        self.assertIn("knip read no import links in package.json", log)
-        self.assertNotIn("src/banner.js", log)
+        # The last two hide files from knip, so they must not hide the missing links with them.
+        # They are on the base too, because a probe that works there would stop the check as well.
+        for name, files in (
+            ("plain", {}),
+            ("every file an entry", {SETTINGS: "entry_files: ['**/*.js']\n"}),
+            ("only listed files tracked", {".gitignore": "/*\n!/src/\n!/package.json\n"}),
+        ):
+            with self.subTest(name), self.limited_knip(first="unset KNIP_DISABLE_RAW_TRANSFER"):
+                code, log = self.cli(self.repository({**BASE, **files}, self.LINKED))
+                self.assertEqual(code, 2)
+                self.assertIn("knip read no import links", log)
+                self.assertNotIn("src/banner.js", log)
 
 
 class NoRepositoryCode(Repository):

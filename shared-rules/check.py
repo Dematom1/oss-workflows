@@ -607,13 +607,35 @@ def tflint_places(tree, folders):
     return places
 
 
-# Put beside each package's own files while knip runs, so knip itself shows whether it follows an import.
-PROBE = "shared-rules-import-probe"
-
-
 def knip_plugins(knip):
     names = (knip.parent.parent / "knip/dist/types/PluginNames.js").read_text(encoding="utf-8")
     return re.findall(r"'([^']+)'", names)
+
+
+def knip_unused(knip, folder, home, config):
+    """The files knip reports as unused in a folder, relative to it."""
+    path = folder / "shared-rules.knip.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    out = run(
+        [str(knip), "--config", path.name, "--include", "files", "--reporter", "json", "--no-exit-code",
+         "--no-config-hints"],
+        folder,
+        # knip's faster way to read a file reserves 6 GiB of address space. Where that
+        # fails, knip hides the error and reports every imported file as unused.
+        env={"PATH": os.environ["PATH"], "HOME": str(home), "KNIP_DISABLE_RAW_TRANSFER": "1"},
+    )
+    path.unlink()
+    return {issue["file"] for issue in json.loads(out)["issues"] if issue.get("files")}
+
+
+def knip_follows_imports(knip, off):
+    # Apart from the checked repository, whose entry files, .gitignore or own folders could hide the answer.
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder).resolve()
+        (folder / "package.json").write_text("{}", encoding="utf-8")
+        (folder / "importer.js").write_text("import './imported.js'\n", encoding="utf-8")
+        (folder / "imported.js").write_text("console.log('imported')\n", encoding="utf-8")
+        return not knip_unused(knip, folder, folder, {**off, "entry": ["importer.js"], "project": ["*.js"]})
 
 
 def unused_js_files(tree):
@@ -626,6 +648,9 @@ def unused_js_files(tree):
         raise ToolError("knip is not installed; set KNIP to its binary")
     knip = Path(knip).absolute()
     off = {name: False for name in knip_plugins(knip)}
+    if not knip_follows_imports(knip, off):
+        manifests = ", ".join((package / "package.json").as_posix() for package in packages)
+        raise ToolError(f"knip read no import links, so it would report imported files as unused in {manifests}")
     # knip executes its configuration files, so it gets a copy that holds none of
     # the repository's own and runs with every plugin off.
     with tempfile.TemporaryDirectory() as copy:
@@ -658,30 +683,10 @@ def unused_js_files(tree):
                     entries.append(glob[len(package.as_posix()) + 1:])
                 elif glob.startswith("**/"):
                     entries.append(glob)
-            probe = copy / package / PROBE
-            probe.mkdir()
-            (probe / "importer.js").write_text("import './imported.js'\n", encoding="utf-8")
-            (probe / "imported.js").write_text("console.log('imported')\n", encoding="utf-8")
-            entries.append(f"{PROBE}/importer.js")
-            config = copy / package / "shared-rules.knip.json"
-            config.write_text(json.dumps({
+            unused = knip_unused(knip, copy / package, copy, {
                 **off, "entry": entries, "project": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
                 "ignore": ["public/**", "dist/**", "build/**", *nested],
-            }), encoding="utf-8")
-            out = run(
-                [str(knip), "--config", config.name, "--include", "files", "--reporter", "json", "--no-exit-code",
-                 "--no-config-hints"],
-                copy / package,
-                # knip's faster way to read a file reserves 6 GiB of address space. Where that
-                # fails, knip hides the error and reports every imported file as unused.
-                env={"PATH": os.environ["PATH"], "HOME": str(copy), "KNIP_DISABLE_RAW_TRANSFER": "1"},
-            )
-            config.unlink()
-            shutil.rmtree(probe)
-            unused = {issue["file"] for issue in json.loads(out)["issues"] if issue.get("files")}
-            if f"{PROBE}/imported.js" in unused:
-                raise ToolError(f"knip read no import links in {package / 'package.json'}, "
-                                "so it would report imported files as unused")
+            })
             flagged.update((package / file).as_posix() for file in unused)
 
     places = []

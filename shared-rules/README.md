@@ -90,7 +90,7 @@ Its rule shows as `extra-chart`. This script is the only repository code the job
 
 Versions and hashes are pinned in `requirements.txt`, `package-lock.json`, `tflint.sha256` and `install.sh`. No tool reads the checked repository's own configuration when that configuration can execute code.
 
-knip runs with `KNIP_DISABLE_RAW_TRANSFER=1`, because its default parser reserves 6 GiB of address space and silently reads no imports where a runner refuses that. In every package, knip also gets a small file that another one imports. If knip reports that file as unused, the check stops with `knip read no import links` instead of listing false places.
+knip runs with `KNIP_DISABLE_RAW_TRANSFER=1`, because its default parser reserves 6 GiB of address space and silently reads no imports where a runner refuses that. Before it reads the repository, knip runs on two small files, one importing the other. If knip reports the imported one as unused, the check stops with `knip read no import links` instead of listing false places.
 
 ## Local run
 
