@@ -4,6 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
     paths:
+      - .github/actions/**
       - .github/workflows/**
   workflow_dispatch:
 
@@ -69,11 +70,19 @@ jobs:
           }
           NODE
 
+  # Every pull request, forks included: real eligibility reads with the job's
+  # read-only token. No Environment, secret or App token may appear here. The
+  # checkout is what loads the action as this pull request changes it.
   merge-dry-run:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo != null && github.event.pull_request.head.repo.full_name == github.repository)
-    uses: ./.github/workflows/merge-release.yml
-    with:
-      dry-run: true
-    secrets:
-      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: merge-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/merge-release
+        with:
+          dry-run: "true"
+          release-author: dematom1-oss-release[bot]

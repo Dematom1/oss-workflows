@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 
 const root = new URL("..", import.meta.url);
-const parse = file => JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.load_file(ARGV[0], permitted_classes: [], aliases: false))", new URL(file, root).pathname], { encoding: "utf8" }));
+const parseYaml = text => JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.safe_load($stdin.read))"], { encoding: "utf8", input: text }));
+const read = file => readFileSync(fileURLToPath(new URL(file, root)), "utf8");
+const parse = file => parseYaml(read(file));
 const contribution = parse(".github/workflows/contribution-checks.yml");
-const release = parse(".github/workflows/merge-release.yml");
+const action = parse(".github/actions/merge-release/action.yml");
 const selfTest = parse(".github/workflows/reusable-workflow-self-test.yml");
+const example = parseYaml(read("README.md").split("## Release merge interface")[1].match(/```yaml\n([\s\S]*?)```/)[1]);
 const on = workflow => workflow.on ?? workflow[true];
-const script = release.jobs.merge.steps.find(step => step.with?.script).with.script;
+const script = action.runs.steps.find(step => step.with?.script).with.script;
 
 const pr = {
   number: 7,
@@ -31,11 +36,12 @@ const run = fields => ({
   started_at: "2026-11-16T00:50:33Z", ...fields,
 });
 
-async function execute(mergeability, checkRuns = [run({})]) {
+async function execute(mergeability, checkRuns = [run({})], env = {}) {
   let pullFetches = 0;
   const reports = [];
   const delays = [];
-  let mergeCalls = 0;
+  const merges = [];
+  const failures = [];
   let checkQuery;
   const github = {
     rest: {
@@ -47,18 +53,21 @@ async function execute(mergeability, checkRuns = [run({})]) {
   };
   const core = {
     info() {},
-    setFailed(message) { throw new Error(message); },
+    setFailed(message) { failures.push(message); },
     summary: { addHeading() { return this; }, addRaw(message) { reports.push(message); return this; }, async write() {} },
   };
   await runInNewContext(`(async () => { ${script}\n })()`, {
     github,
     core,
     context: { repo: { owner: "example", repo: "project" } },
-    fetch() { mergeCalls++; throw new Error("dry run must not call merge API"); },
-    process: { env: { RELEASE_AUTHOR: "release-app[bot]", DRY_RUN: "true", GITHUB_API_URL: "https://api.github.com", RELEASE_TOKEN: "fixture" } },
+    async fetch(url, request) {
+      merges.push({ url, ...request });
+      return { ok: true, status: 200, json: async () => ({ merged: true, message: "Pull Request successfully merged" }) };
+    },
+    process: { env: { RELEASE_AUTHOR: "release-app[bot]", DRY_RUN: "true", GITHUB_API_URL: "https://api.github.com", RELEASE_TOKEN: "", ...env } },
     setTimeout(callback, milliseconds) { delays.push(milliseconds); callback(); return 0; },
   });
-  return { pullFetches, reports: reports.join("\n"), delays, mergeCalls, checkQuery };
+  return { pullFetches, reports: reports.join("\n"), delays, merges, mergeCalls: merges.length, failures, checkQuery };
 }
 
 test("shared workflows expose caller contracts", () => {
@@ -66,34 +75,95 @@ test("shared workflows expose caller contracts", () => {
   assert.equal(on(contribution).workflow_call.inputs["release-bot-login"].type, "string");
   assert.equal(contribution.permissions["pull-requests"], "read");
   assert.deepEqual(Object.keys(contribution.jobs).sort(), ["auto-merge-policy", "classify", "generated-files", "title"]);
-  assert.ok(on(release)?.workflow_call);
-  assert.equal(on(release).workflow_call.inputs["dry-run"].default, true);
-  assert.deepEqual(on(release).workflow_call.secrets, { RELEASE_APP_ID: { required: true }, RELEASE_APP_PRIVATE_KEY: { required: true } });
-  assert.equal(release.permissions.contents, "read");
   assert.ok(Object.hasOwn(on(selfTest) ?? {}, "workflow_dispatch"));
   assert.deepEqual(on(selfTest).pull_request.types, ["opened", "synchronize", "reopened", "edited"]);
-  assert.deepEqual(on(selfTest).pull_request.paths, [".github/workflows/**"]);
+  assert.deepEqual(on(selfTest).pull_request.paths, [".github/actions/**", ".github/workflows/**"]);
   assert.equal(selfTest.jobs.contribution.uses, "./.github/workflows/contribution-checks.yml");
   assert.equal(selfTest.jobs.contribution.if, "github.event_name == 'pull_request'");
-  assert.equal(selfTest.jobs["merge-dry-run"].uses, "./.github/workflows/merge-release.yml");
-  assert.equal(selfTest.jobs["merge-dry-run"].with["dry-run"], true);
-  assert.deepEqual(selfTest.jobs["merge-dry-run"].secrets, {
-    RELEASE_APP_ID: "${{ secrets.RELEASE_APP_ID }}",
-    RELEASE_APP_PRIVATE_KEY: "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+});
+
+// Intent: the merge logic accepts at most a short-lived repository token and a
+// read token, so no App key crosses into shared code.
+test("the merge action takes tokens, never an App key or a checkout", () => {
+  assert.deepEqual(Object.keys(action.inputs).sort(), ["dry-run", "read-token", "release-author", "release-token"]);
+  assert.equal(action.inputs["dry-run"].default, "true");
+  assert.equal(action.inputs["read-token"].default, "${{ github.token }}");
+  assert.equal(action.runs.steps.length, 1);
+  assert.match(action.runs.steps[0].uses, /^actions\/github-script@[0-9a-f]{40}$/);
+  assert.equal(action.runs.steps[0].with["github-token"], "${{ inputs.read-token }}");
+});
+
+// Intent: the self-test exercises real eligibility on every pull request with
+// no write path and no key.
+test("the self-test dry run reaches no secret, Environment or App token", () => {
+  assert.doesNotMatch(JSON.stringify(selfTest), /secrets|environment|create-github-app-token|RELEASE_APP/i);
+  assert.deepEqual(selfTest.permissions, { contents: "read", "pull-requests": "read", checks: "read", statuses: "read" });
+  const job = selfTest.jobs["merge-dry-run"];
+  assert.equal(job.if, undefined);
+  assert.equal(job.permissions, undefined);
+  assert.equal(job.steps[0].with["persist-credentials"], false);
+  assert.deepEqual(job.steps[1], {
+    uses: "./.github/actions/merge-release",
+    with: { "dry-run": "true", "release-author": "dematom1-oss-release[bot]" },
   });
 });
 
-test("scheduled token scope resolves to the fixture repository", () => {
-  const step = release.jobs.merge.steps.find(step => step.id === "repository");
-  const output = execFileSync("bash", ["-c", step.run], {
+// Intent: callers keep concurrency, mint only for a real merge on main, and
+// their dry runs hold no key. The README example is what callers copy.
+test("the documented caller keeps the key in the real merge job only", () => {
+  const { preview, merge } = example.jobs;
+  for (const job of [preview, merge]) {
+    assert.deepEqual(job.concurrency, { group: "merge-release-${{ github.repository }}", "cancel-in-progress": false });
+    assert.match(job.if, /^github\.ref == 'refs\/heads\/main' && /);
+  }
+  assert.doesNotMatch(JSON.stringify(preview), /secrets|environment|create-github-app-token/);
+  assert.equal(merge.environment, "trusted-main-automation");
+  const repository = merge.steps.find(step => step.id === "repository");
+  const output = execFileSync("bash", ["-c", repository.run], {
     encoding: "utf8",
     env: { ...process.env, GITHUB_REPOSITORY: "fixture-owner/fixture-repository", GITHUB_OUTPUT: "/dev/stdout" },
   });
-  const name = output.match(/^name=(.+)$/m)?.[1];
-  assert.equal(name, "fixture-repository");
-  assert.notEqual(name, "");
-  assert.notEqual(name, "*");
-  assert.equal(release.jobs.merge.steps.find(step => step.id === "app").with.repositories, "${{ steps.repository.outputs.name }}");
+  assert.equal(output, "name=fixture-repository\n");
+  assert.equal(merge.steps.find(step => step.id === "app").with.repositories, "${{ steps.repository.outputs.name }}");
+});
+
+// Intent: a real merge stays a squash bound to the inspected head.
+test("a real merge sends one head-bound squash with the release token", async () => {
+  const clean = { ...pr, mergeable: true, mergeable_state: "clean" };
+  const result = await execute([pr, clean], [run({})], { DRY_RUN: "false", RELEASE_TOKEN: "release-token" });
+  assert.equal(result.mergeCalls, 1);
+  const [merge] = result.merges;
+  assert.equal(merge.url, "https://api.github.com/repos/example/project/pulls/7/merge");
+  assert.equal(merge.method, "PUT");
+  assert.equal(merge.headers.authorization, "Bearer release-token");
+  assert.deepEqual(JSON.parse(merge.body), { sha: "reviewed-head", merge_method: "squash" });
+  assert.deepEqual(result.failures, []);
+});
+
+test("a head that moves during inspection is not merged", async () => {
+  const moved = { ...pr, head: { ...pr.head, sha: "newer-head" }, mergeable: true, mergeable_state: "clean" };
+  const result = await execute([pr, moved], [run({})], { DRY_RUN: "false", RELEASE_TOKEN: "release-token" });
+  assert.match(result.reports, /identity or head changed/);
+  assert.equal(result.mergeCalls, 0);
+});
+
+// Intent: candidate identity is preserved now that the caller names the author.
+test("a release PR from another author is not a candidate", async () => {
+  const result = await execute([pr], [run({})], { RELEASE_AUTHOR: "other-app[bot]" });
+  assert.match(result.reports, /found 0 matching release App PRs/);
+  assert.equal(result.pullFetches, 0);
+});
+
+test("a missing author or merge token fails before any read", async () => {
+  for (const [env, message] of [
+    [{ RELEASE_AUTHOR: "" }, "release-author is required."],
+    [{ DRY_RUN: "false" }, "release-token is required for a real merge."],
+  ]) {
+    const result = await execute([pr], [run({})], env);
+    assert.deepEqual(result.failures, [message]);
+    assert.equal(result.checkQuery, undefined);
+    assert.equal(result.mergeCalls, 0);
+  }
 });
 
 test("re-polls mergeability, then dry-runs only after it resolves", async () => {
