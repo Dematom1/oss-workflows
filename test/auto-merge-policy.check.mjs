@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { evaluatePolicy, parseSnapshot } = require("../scripts/auto-merge-policy.cjs");
@@ -12,7 +13,7 @@ const legacy = readFileSync(new URL("fixtures/auto-merge-policy-legacy.txt", imp
 const blobSHA = createHash("sha1").update(`blob ${Buffer.byteLength(source)}\0${source}`).digest("hex");
 import test from "node:test";
 
-const workflow = JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.load_file(ARGV[0], permitted_classes: [], aliases: false))", new URL("../.github/workflows/contribution-checks.yml", import.meta.url).pathname], { encoding: "utf8" }));
+const workflow = JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.load_file(ARGV[0], permitted_classes: [], aliases: false))", fileURLToPath(new URL("../.github/workflows/contribution-checks.yml", import.meta.url))], { encoding: "utf8" }));
 const attestation = {
   head_sha: "current-head",
   steps: ["review", "test", "document"].map(step => ({ step, status: "completed" })),

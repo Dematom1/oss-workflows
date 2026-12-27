@@ -226,12 +226,11 @@ Adoption is limited to one pilot until its PR and first real Renovate result rec
 ## Local checks
 
 ```sh
-node --test test/merge-release.check.mjs
-node --test test/dependency-*.check.mjs
-actionlint .github/workflows/dependency-verify.yml
+node --test test/*.check.mjs
 ```
 
-Tests use Node's standard library and temporary fixture repositories. Go tests also need Go for native `go.mod` parsing.
+`.github/workflows/node-tests.yml` runs the same command on every pull request.
+Tests use Node's standard library and temporary fixture repositories. They also need Ruby to read YAML, Go for native `go.mod` parsing, and `actionlint`.
 Downloads and vulnerability checks use offline command fixtures. No npm install or network access is needed.
 
 ## License

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 
@@ -13,7 +14,7 @@ const { evaluatePolicy, parseSnapshot } = require("../scripts/auto-merge-policy.
 const source = fs.readFileSync(new URL("../scripts/auto-merge-policy.cjs", import.meta.url), "utf8");
 const blobSHA = createHash("sha1").update(`blob ${Buffer.byteLength(source)}\0${source}`).digest("hex");
 function loadWorkflow(name) {
-  return JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.load_file(ARGV[0], permitted_classes: [], aliases: false))", new URL(`../.github/workflows/${name}.yml`, import.meta.url).pathname], { encoding: "utf8" }));
+  return JSON.parse(execFileSync("ruby", ["-rpsych", "-rjson", "-e", "puts JSON.generate(Psych.load_file(ARGV[0], permitted_classes: [], aliases: false))", fileURLToPath(new URL(`../.github/workflows/${name}.yml`, import.meta.url))], { encoding: "utf8" }));
 }
 const workflow = loadWorkflow("auto-merge-shadow");
 const selfTest = loadWorkflow("reusable-workflow-self-test");

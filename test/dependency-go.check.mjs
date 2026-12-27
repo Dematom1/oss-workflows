@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -11,8 +12,8 @@ const require = createRequire(import.meta.url);
 const scope = require('../scripts/dependency-scope.cjs');
 const report = require('../scripts/dependency-report.cjs');
 const { parseMod, inventory } = require('../scripts/dependency-go.cjs');
-const fixture = name => new URL(`./fixtures/go/${name}`, import.meta.url);
-const cli = new URL('../scripts/dependency-go.cjs', import.meta.url).pathname;
+const fixture = name => fileURLToPath(new URL(`./fixtures/go/${name}`, import.meta.url));
+const cli = fileURLToPath(new URL('../scripts/dependency-go.cjs', import.meta.url));
 const base = readFileSync(fixture('base.mod'), 'utf8');
 const head = readFileSync(fixture('head.mod'), 'utf8');
 
@@ -116,7 +117,7 @@ for (const failure of ['', 'vulnerable', 'mod download', 'mod verify', 'install'
     writeFileSync(join(repo, 'go.sum'), 'untrusted fixture checksum\n');
     const result = spawnSync(process.execPath, [cli, 'verify'], { cwd: repo, encoding: 'utf8', env: {
       ...env, PATH: `${bin}:${process.env.PATH}`, REAL_GO: join(goroot, 'bin', 'go'), FIXTURE_LOG: log,
-      FIXTURE_SCANNER: fixture('govulncheck.cjs').pathname, FIXTURE_FAIL: failure,
+      FIXTURE_SCANNER: fixture('govulncheck.cjs'), FIXTURE_FAIL: failure,
       FIXTURE_VULNERABLE: String(vulnerable), FIXTURE_CLEANUP_FAIL: String(cleanupFailure),
       GOPROXY: 'direct', GOSUMDB: 'off', GOPRIVATE: '*', GONOSUMDB: '*', GONOPROXY: '*',
       GOFLAGS: '-mod=vendor', GOWORK: '/untrusted/go.work', GOINSECURE: '*',
@@ -184,7 +185,7 @@ test('Go preset retains npm grouping and schedule while limiting updates to gomo
 });
 
 test('Go workflow is valid to GitHub Actions', () => {
-  const workflow = new URL('../.github/workflows/dependency-verify.yml', import.meta.url).pathname;
+  const workflow = fileURLToPath(new URL('../.github/workflows/dependency-verify.yml', import.meta.url));
   const result = spawnSync('actionlint', [workflow], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });

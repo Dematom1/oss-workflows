@@ -10,11 +10,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
-const enginePath = new URL("../scripts/dependency-engine.cjs", import.meta.url).pathname;
+const enginePath = fileURLToPath(new URL("../scripts/dependency-engine.cjs", import.meta.url));
 const { inventory, variant, isolate } = require(enginePath);
 const scope = require("../scripts/dependency-scope.cjs");
 const report = require("../scripts/dependency-report.cjs");
@@ -374,7 +375,7 @@ for (const padding of [0, 2 * 1024 * 1024]) test(`shipped CLI handles topology c
     const diffMessage = JSON.parse(readFileSync(join(reports, "diff.json"), "utf8")).message;
     assert.match(diffMessage, /delta: \(added\) → 1.0.0/);
     assert.match(diffMessage, /gamma: 1.0.0 → \(removed\)/);
-    const provenance = spawnSync(process.execPath, [new URL("../scripts/dependency-provenance.cjs", import.meta.url).pathname], {
+    const provenance = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/dependency-provenance.cjs", import.meta.url))], {
       cwd: repo, encoding: "utf8", env: { ...env, PROVENANCE_COMMAND: "printf signature-check-ran" },
     });
     assert.equal(provenance.status, 0, provenance.stderr);

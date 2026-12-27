@@ -1,3 +1,5 @@
 test_commands:
+  - run: node --test test/*.check.mjs
+    files: ["test/*.check.mjs"]
   - run: python test/shared_rules_test.py
     files: ["test/shared_rules_test.py"]

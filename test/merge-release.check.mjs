@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
@@ -144,11 +146,17 @@ test("the documented caller keeps the key in the real merge job only", () => {
   assert.doesNotMatch(JSON.stringify(preview), /secrets|environment|create-github-app-token/);
   assert.equal(merge.environment, "trusted-main-automation");
   const repository = merge.steps.find(step => step.id === "repository");
-  const output = execFileSync("bash", ["-c", repository.run], {
-    encoding: "utf8",
-    env: { ...process.env, GITHUB_REPOSITORY: "fixture-owner/fixture-repository", GITHUB_OUTPUT: "/dev/stdout" },
-  });
-  assert.equal(output, "name=fixture-repository\n");
+  const directory = mkdtempSync(join(tmpdir(), "merge-release-check-"));
+  try {
+    // A real file, as on a runner: Linux cannot open /dev/stdout when Node makes it a socket.
+    const output = join(directory, "output");
+    execFileSync("bash", ["-c", repository.run], {
+      env: { ...process.env, GITHUB_REPOSITORY: "fixture-owner/fixture-repository", GITHUB_OUTPUT: output },
+    });
+    assert.equal(readFileSync(output, "utf8"), "name=fixture-repository\n");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
   assert.equal(merge.steps.find(step => step.id === "app").with.repositories, "${{ steps.repository.outputs.name }}");
 });
 
