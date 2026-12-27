@@ -70,7 +70,7 @@ jobs:
           }
           NODE
 
-  # Every pull request, forks included: real eligibility reads with the job's
+  # Runs for forks too: real eligibility reads with the job's
   # read-only token. No Environment, secret or App token may appear here. The
   # checkout is what loads the action as this pull request changes it.
   merge-dry-run:
