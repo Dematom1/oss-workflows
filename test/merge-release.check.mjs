@@ -36,7 +36,7 @@ const run = fields => ({
   started_at: "2026-11-16T00:50:33Z", ...fields,
 });
 
-async function execute(mergeability, checkRuns = [run({})], env = {}) {
+async function execute(mergeability, checkRuns = [run({})], env = {}, { prs = [pr], statuses = [] } = {}) {
   let pullFetches = 0;
   const reports = [];
   const delays = [];
@@ -47,9 +47,9 @@ async function execute(mergeability, checkRuns = [run({})], env = {}) {
     rest: {
       pulls: { list: "pulls", get: async () => ({ data: mergeability[pullFetches++] ?? pr }) },
       checks: { listForRef: "checks" },
-      repos: { getCombinedStatusForRef: async () => ({ data: { statuses: [], total_count: 0 } }) },
+      repos: { getCombinedStatusForRef: async () => ({ data: { statuses, total_count: statuses.length } }) },
     },
-    paginate: async (endpoint, params) => endpoint === "pulls" ? [pr] : (checkQuery = params, checkRuns),
+    paginate: async (endpoint, params) => endpoint === "pulls" ? prs : (checkQuery = params, checkRuns),
   };
   const core = {
     info() {},
@@ -244,4 +244,70 @@ test("an older failure from another app is not hidden by a newer run with the sa
   ]);
   assert.match(result.reports, /main-required-ci: completed\/failure/);
   assert.equal(result.mergeCalls, 0);
+});
+
+// Intent: eligibility, dry runs and the head-bound squash hold for every
+// combination, not only the examples above. The expected answer is typed beside
+// each input, never derived from the action.
+test("a merge is requested only when every condition holds, over every combination", async () => {
+  const earlier = "2026-11-16T00:50:33Z";
+  const later = "2026-11-16T00:57:07Z";
+  const passed = run({ id: 1, started_at: earlier });
+  const failed = run({ id: 1, started_at: earlier, conclusion: "failure" });
+  const histories = [
+    { runs: [], state: "none" },
+    { runs: [passed], state: "green" },
+    { runs: [failed], state: "red" },
+    { runs: [passed, run({ id: 2, started_at: later, conclusion: "failure" })], state: "red" },
+    { runs: [run({ id: 2, started_at: later }), failed], state: "green" },
+    { runs: [passed, run({ id: 2, started_at: null, status: "queued", conclusion: null })], state: "red" },
+    { runs: [passed, run({ id: 2, started_at: later, app: { slug: "other-app" }, conclusion: "failure" })], state: "red" },
+  ];
+  const statusSets = [
+    { statuses: [], state: "none" },
+    { statuses: [{ context: "ci", state: "success" }], state: "green" },
+    { statuses: [{ context: "ci", state: "pending" }], state: "red" },
+    { statuses: [{ context: "ci", state: "failure" }], state: "red" },
+  ];
+  const candidates = [
+    { pr, eligible: true },
+    { pr: { ...pr, draft: true } },
+    { pr: { ...pr, base: { ref: "next" } } },
+    { pr: { ...pr, head: { ...pr.head, repo: { full_name: "fork/project" } } } },
+    { pr: { ...pr, head: { ...pr.head, ref: "feature" } } },
+    { pr: { ...pr, title: "chore(main): bump" } },
+    { pr: { ...pr, user: { type: "Bot", login: "other-app[bot]" } } },
+  ];
+  const mergeabilities = [
+    { mergeable: true, mergeable_state: "clean" },
+    { mergeable: true, mergeable_state: "blocked" },
+    { mergeable: false, mergeable_state: "dirty" },
+    { mergeable: null, mergeable_state: "unknown" },
+  ];
+  let cases = 0;
+  let merged = 0;
+  for (const dryRun of ["false", "true", "", "False"])
+    for (const token of ["release-token", ""])
+      for (const candidate of candidates)
+        for (const open of [1, 2])
+          for (const moved of [false, true])
+            for (const history of histories)
+              for (const status of statusSets)
+                for (const mergeability of mergeabilities) {
+                  const second = { ...candidate.pr, ...mergeability, head: { ...candidate.pr.head, sha: moved ? "newer-head" : "reviewed-head" } };
+                  const result = await execute([candidate.pr, ...Array(5).fill(second)], history.runs,
+                    { DRY_RUN: dryRun, RELEASE_TOKEN: token },
+                    { prs: Array(open).fill(candidate.pr), statuses: status.statuses });
+                  const green = history.state !== "red" && status.state !== "red" &&
+                    (history.state === "green" || status.state === "green");
+                  const expected = dryRun === "false" && token !== "" && candidate.eligible === true && open === 1 &&
+                    !moved && green && mergeability.mergeable === true && mergeability.mergeable_state === "clean";
+                  const label = JSON.stringify({ dryRun, token, candidate: candidate.pr, open, moved, history, status, mergeability });
+                  assert.equal(result.mergeCalls, expected ? 1 : 0, label);
+                  if (expected) assert.equal(JSON.parse(result.merges[0].body).sha, "reviewed-head", label);
+                  cases++;
+                  merged += result.mergeCalls;
+                }
+  assert.equal(cases, 25088);
+  assert.ok(merged > 0);
 });
