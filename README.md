@@ -1,6 +1,6 @@
 # oss-workflows
 
-Shared GitHub Actions workflows and presets for Dematom1 open-source repositories.
+Shared GitHub Actions workflows, actions and presets for Dematom1 open-source repositories.
 Callers outside Dematom1, including `dematom-labs/workflows`, use the same interface.
 
 ## Contribution checks interface
@@ -32,9 +32,74 @@ node --test test/auto-merge-*.check.mjs
 
 Reusable workflow: `.github/workflows/shared-rules.yml`. It runs on pull requests and merge queues, and fails only for new places of unused code, unrun scripts and tests, and the other rules listed in [shared-rules/README.md](shared-rules/README.md), which also covers the caller, settings and excuses.
 
-## Weekly release merge interface
+## Release merge interface
 
-Reusable workflow: `.github/workflows/merge-release.yml`. Pin `uses` to this repository's full 40-character commit SHA. Pass `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` explicitly as secrets, and grant the caller `contents: read`, `pull-requests: read`, `checks: read`, and `statuses: read` permissions. `dry-run` defaults to `true`; set it to `false` only for a scheduled release caller authorized to merge. The workflow scopes its App token to the calling repository and only merges the single eligible release-please PR whose newest run of every check is green, after rechecking its identity and head SHA. Superseded runs of a check that a newer run replaced do not block.
+Composite action: `.github/actions/merge-release`. It squashes the single open release-please PR of the calling repository whose newest run of every check and every commit status is green, after rechecking its identity and head SHA. Superseded runs that a newer run replaced do not block. Pin `uses` to this repository's full 40-character commit SHA.
+
+| Input | Value |
+| --- | --- |
+| `dry-run` | `"true"` (default) reports what would merge. `"false"` merges. |
+| `release-author` | Required. Exact login of the release App's bot user. |
+| `release-token` | Required for a real merge. A token minted in the same job for the calling repository only. |
+| `read-token` | Reads PRs, checks and statuses. Defaults to the job's `github.token`. |
+
+The action never takes an App ID or private key, and checks out no code. The calling job owns everything else:
+
+- Grant `contents: read`, `pull-requests: read`, `checks: read`, and `statuses: read`.
+- Declare the concurrency group below, which a composite action cannot declare for you.
+- Mint only in a job on `main`, bound to the Environment that holds the key, and only for a schedule or a dispatch that turns dry run off. Never for a pull request event, including `pull_request_target`. Give a dry run a separate job with no Environment.
+
+```yaml
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Inspect eligibility without merging
+        type: boolean
+        default: true
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.dry-run
+    runs-on: ubuntu-latest
+    concurrency:
+      group: merge-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: Dematom1/oss-workflows/.github/actions/merge-release@<SHA>
+        with:
+          dry-run: "true"
+          release-author: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+  merge:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run))
+    runs-on: ubuntu-latest
+    environment: trusted-main-automation
+    concurrency:
+      group: merge-release-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - id: repository
+        run: echo "name=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        id: app
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repository.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: Dematom1/oss-workflows/.github/actions/merge-release@<SHA>
+        with:
+          dry-run: "false"
+          release-author: ${{ steps.app.outputs.app-slug }}[bot]
+          release-token: ${{ steps.app.outputs.token }}
+```
+
+A blocked PR is reported in the job summary and does not fail the job; a caller that must merge checks the PR afterwards.
+
+The reusable workflow `.github/workflows/merge-release.yml`, which took the key as secrets, is no longer on `main`. A caller pinned to an older full SHA keeps running that version until it switches to the action.
 
 ## Dependency verification interface
 
@@ -161,6 +226,7 @@ Adoption is limited to one pilot until its PR and first real Renovate result rec
 ## Local checks
 
 ```sh
+node --test test/merge-release.check.mjs
 node --test test/dependency-*.check.mjs
 actionlint .github/workflows/dependency-verify.yml
 ```
