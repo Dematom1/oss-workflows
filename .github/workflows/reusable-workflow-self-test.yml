@@ -63,7 +63,8 @@ jobs:
           assert.equal(results[0].verdict, 'would merge itself: yes, because no flags');
           assert.deepEqual(results[0].flags, []);
           if (results[1]) {
-            // PR-triggered runs touch workflows, so F-02 is expected, not a failure.
+            // The path filter admits only PRs touching actions or workflows. Both are
+            // under .github/, so F-02 is expected, not a failure.
             assert.equal(results[1].wouldMerge, false);
             assert.match(results[1].verdict, /^would merge itself: no, because /);
             assert.ok(results[1].flags.some(flag => flag.id === 'F-02'));

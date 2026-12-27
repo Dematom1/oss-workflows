@@ -43,13 +43,14 @@ async function execute(mergeability, checkRuns = [run({})], env = {}, { prs = [p
   const merges = [];
   const failures = [];
   let checkQuery;
+  let listed = 0;
   const github = {
     rest: {
       pulls: { list: "pulls", get: async () => ({ data: mergeability[pullFetches++] ?? pr }) },
       checks: { listForRef: "checks" },
       repos: { getCombinedStatusForRef: async () => ({ data: { statuses, total_count: statuses.length } }) },
     },
-    paginate: async (endpoint, params) => endpoint === "pulls" ? prs : (checkQuery = params, checkRuns),
+    paginate: async (endpoint, params) => endpoint === "pulls" ? (listed++, prs) : (checkQuery = params, checkRuns),
   };
   const core = {
     info() {},
@@ -67,7 +68,7 @@ async function execute(mergeability, checkRuns = [run({})], env = {}, { prs = [p
     process: { env: { RELEASE_AUTHOR: "release-app[bot]", DRY_RUN: "true", GITHUB_API_URL: "https://api.github.com", RELEASE_TOKEN: "", ...env } },
     setTimeout(callback, milliseconds) { delays.push(milliseconds); callback(); return 0; },
   });
-  return { pullFetches, reports: reports.join("\n"), delays, merges, mergeCalls: merges.length, failures, checkQuery };
+  return { listed, pullFetches, reports: reports.join("\n"), delays, merges, mergeCalls: merges.length, failures, checkQuery };
 }
 
 test("shared workflows expose caller contracts", () => {
@@ -91,10 +92,15 @@ test("the merge action takes tokens, never an App key or a checkout", () => {
   assert.equal(action.runs.steps.length, 1);
   assert.match(action.runs.steps[0].uses, /^actions\/github-script@[0-9a-f]{40}$/);
   assert.equal(action.runs.steps[0].with["github-token"], "${{ inputs.read-token }}");
+  assert.deepEqual(action.runs.steps[0].env, {
+    RELEASE_TOKEN: "${{ inputs.release-token }}",
+    RELEASE_AUTHOR: "${{ inputs.release-author }}",
+    DRY_RUN: "${{ inputs.dry-run }}",
+  });
 });
 
-// Intent: the self-test exercises real eligibility on every pull request with
-// no write path and no key.
+// Intent: the self-test exercises real eligibility on each pull request that
+// changes an action or workflow, with no write path and no key.
 test("the self-test dry run reaches no secret, Environment or App token", () => {
   assert.doesNotMatch(JSON.stringify(selfTest), /secrets|environment|create-github-app-token|RELEASE_APP/i);
   assert.deepEqual(selfTest.permissions, { contents: "read", "pull-requests": "read", checks: "read", statuses: "read" });
@@ -114,7 +120,26 @@ test("the documented caller keeps the key in the real merge job only", () => {
   const { preview, merge } = example.jobs;
   for (const job of [preview, merge]) {
     assert.deepEqual(job.concurrency, { group: "merge-release-${{ github.repository }}", "cancel-in-progress": false });
-    assert.match(job.if, /^github\.ref == 'refs\/heads\/main' && /);
+  }
+  assert.deepEqual(on(example).workflow_dispatch.inputs["dry-run"], { description: "Inspect eligibility without merging", type: "boolean", default: true });
+  // These conditions use only operators JavaScript evaluates the same way here.
+  const runs = (job, ref, event, dryRun) => runInNewContext(job.if.replaceAll("inputs.dry-run", 'inputs["dry-run"]'),
+    { github: { ref, event_name: event }, inputs: { "dry-run": dryRun } });
+  for (const [ref, event, dryRun, expected] of [
+    ["refs/heads/main", "schedule", null, "merge"],
+    ["refs/heads/main", "workflow_dispatch", false, "merge"],
+    ["refs/heads/main", "workflow_dispatch", true, "preview"],
+    ["refs/heads/next", "schedule", null, "neither"],
+    ["refs/heads/next", "workflow_dispatch", false, "neither"],
+    ["refs/heads/main", "pull_request_target", null, "neither"],
+    ["refs/pull/7/merge", "pull_request", null, "neither"],
+    ["refs/heads/main", "push", null, "neither"],
+    ["refs/heads/main", "workflow_run", null, "neither"],
+    ["refs/heads/main", "repository_dispatch", null, "neither"],
+  ]) {
+    const label = `${event} on ${ref}, dry-run ${dryRun}`;
+    assert.equal(runs(preview, ref, event, dryRun), expected === "preview", label);
+    assert.equal(runs(merge, ref, event, dryRun), expected === "merge", label);
   }
   assert.doesNotMatch(JSON.stringify(preview), /secrets|environment|create-github-app-token/);
   assert.equal(merge.environment, "trusted-main-automation");
@@ -127,7 +152,6 @@ test("the documented caller keeps the key in the real merge job only", () => {
   assert.equal(merge.steps.find(step => step.id === "app").with.repositories, "${{ steps.repository.outputs.name }}");
 });
 
-// Intent: a real merge stays a squash bound to the inspected head.
 test("a real merge sends one head-bound squash with the release token", async () => {
   const clean = { ...pr, mergeable: true, mergeable_state: "clean" };
   const result = await execute([pr, clean], [run({})], { DRY_RUN: "false", RELEASE_TOKEN: "release-token" });
@@ -161,6 +185,8 @@ test("a missing author or merge token fails before any read", async () => {
   ]) {
     const result = await execute([pr], [run({})], env);
     assert.deepEqual(result.failures, [message]);
+    assert.equal(result.listed, 0);
+    assert.equal(result.pullFetches, 0);
     assert.equal(result.checkQuery, undefined);
     assert.equal(result.mergeCalls, 0);
   }

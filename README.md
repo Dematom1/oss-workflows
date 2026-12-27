@@ -47,9 +47,18 @@ The action never takes an App ID or private key, and checks out no code. The cal
 
 - Grant `contents: read`, `pull-requests: read`, `checks: read`, and `statuses: read`.
 - Declare the concurrency group below, which a composite action cannot declare for you.
-- Mint only in a job on `main`, bound to the Environment that holds the key, and only for a real merge. Give a dry run a separate job with no Environment.
+- Mint only in a job on `main`, bound to the Environment that holds the key, and only for a schedule or a dispatch that turns dry run off. Never for a pull request event, including `pull_request_target`. Give a dry run a separate job with no Environment.
 
 ```yaml
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Inspect eligibility without merging
+        type: boolean
+        default: true
 jobs:
   preview:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.dry-run
@@ -63,7 +72,7 @@ jobs:
           dry-run: "true"
           release-author: ${{ vars.RELEASE_APP_BOT_LOGIN }}
   merge:
-    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry-run)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry-run))
     runs-on: ubuntu-latest
     environment: trusted-main-automation
     concurrency:
