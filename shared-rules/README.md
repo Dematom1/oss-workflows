@@ -45,6 +45,8 @@ What the rules leave alone on purpose:
 - Test folders, fixtures and `evals/` samples for unused code and scripts. `migrations/`, `charts/`, git hook folders, `__init__.py`, `__main__.py`, `main.py`, `setup.py` and `manage.py` for scripts.
 - A workflow that reads the tag (`refs/tags`, `ref_type` or a semver tag pattern), because it does different work for a tag.
 
+A file in a package's `bin/` folder is not used just by being there. `unused-js-files` flags it unless `package.json`'s `bin` field, another file outside tests and Markdown, or `entry_files` names it, or a used file imports it. What a used one imports counts as used too.
+
 An encrypted `.tfvars` file does not hide a Terraform folder: `unused-terraform` skips the values git-crypt sealed and reads the declarations beside them. A folder it still cannot read shows as `folder:unreadable`.
 
 The tools' own inline ignore comments, such as `# noqa` and `# shellcheck disable=`, still work. They do not appear in the result.
