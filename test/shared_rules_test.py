@@ -303,6 +303,43 @@ class NewOnly(Repository):
         repo = self.repository(BASE, head)
         self.assertEqual(self.places(repo)["new"], {("unrun-tests", "test/cart.test.js")})
 
+    def test_a_command_in_a_step_variable_covers_its_tests_until_it_leaves_the_variable(self):
+        """Intent: "a test command that a workflow holds in a step's env variable counts as run, and removing it flags
+        the test as unrun"."""
+        def workflow(alerts, shared="TZ: UTC"):
+            return (
+                f"on:\n  pull_request:\nenv:\n  {shared}\njobs:\n  helm-validate:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - name: Run selected Helm checks in parallel\n"
+                "        run: python3 -u scripts/ci_helm_checks.py\n        env:\n          HELM_ALL: 'true'\n"
+                f"          CHECK_ALERTS: |\n            set -euo pipefail\n            {alerts}\n"
+                "          CHECK_CHARTS: |\n            bash charts/pemby/tests/render_test.sh\n"
+            )
+
+        command = "python3 scripts/tests/test_production_incident.py"
+        base = {
+            **BASE,
+            "scripts/tests/test_production_incident.py": "import unittest\n\nunittest.main()\n",
+            "charts/pemby/tests/render_test.sh": "#!/usr/bin/env bash\nhelm template charts/pemby\n",
+            "scripts/ci_helm_checks.py": "import os\n\nprint(os.environ['CHECK_ALERTS'], os.environ['CHECK_CHARTS'])\n",
+            SETTINGS: (
+                f"test_commands:\n  - run: {command}\n    files: [scripts/tests/test_production_incident.py]\n"
+                "  - run: bash charts/pemby/tests/render_test.sh\n    files: [charts/pemby/tests/render_test.sh]\n"
+            ),
+        }
+        ci = ".github/workflows/ci.yml"
+        incident = ("unrun-tests", "scripts/tests/test_production_incident.py")
+        for name, head, new in (
+            ("kept", workflow(f"{command} --verbose"), set()),
+            ("removed", workflow("echo done"), {incident}),
+            ("commented out", workflow(f"# {command}"), {incident}),
+            ("held by no step", workflow("echo done", f"NOTE: {command}"), {incident}),
+        ):
+            with self.subTest(name):
+                repo = self.repository({**base, ci: workflow(command)}, {ci: head})
+                found = self.places(repo)
+                self.assertEqual(found["new"], new)
+                self.assertEqual({place for place in found["old"] if place[0] == "unrun-tests"}, set())
+
 
 class Excuses(Repository):
     """Intent: "The pull request itself, with a written reason you can read"."""
