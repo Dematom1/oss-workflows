@@ -318,10 +318,12 @@ def strings(value):
 
 
 def commands(workflow):
-    """What a workflow may execute: run scripts and action inputs, not names, conditions or comments."""
+    """What a workflow may execute: run scripts, action inputs and step variables, not names, conditions or comments."""
     if isinstance(workflow, dict):
+        # A step's script can run the commands its variables hold. Other env blocks belong to no one step.
+        executed = {"run", "with", "env"} if "run" in workflow or "uses" in workflow else {"run", "with"}
         for key, value in workflow.items():
-            if key in ("run", "with"):
+            if key in executed:
                 for text in strings(value):
                     yield " ".join(" ".join(line for line in text.splitlines() if not line.lstrip().startswith("#")).split())
             else:

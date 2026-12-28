@@ -54,7 +54,7 @@ The tools' own inline ignore comments, such as `# noqa` and `# shellcheck disabl
 All keys in `.github/shared-rules.yml` are optional. Patterns are relative to the repository root and take `**` and `{a,b}`.
 
 ```yaml
-# A test file is covered when a command here matches it and a `run` script or action input in a workflow contains that command.
+# A test file is covered when a command here matches it and a workflow step contains that command in its `run` script, action inputs or `env` values.
 test_commands:
   - run: npm test
     files: ["test/**/*.test.js"]
@@ -71,6 +71,8 @@ extra_script: .github/shared-rules-extra.py
 ```
 
 Without `test_commands`, every new test file is flagged.
+
+When a step's script runs commands held in the step's `env`, list those commands, not the script. The check does not confirm that the script runs a variable, and it does not read `env` set for a whole job or workflow.
 
 An excuse may arrive in the pull request that needs it. It passes, and the run's summary shows its reason. It needs `rule`, `place` and `reason`, copied from the failed run, and has no end date. An excuse that matches nothing is flagged as `unused-excuse`.
 
