@@ -48,7 +48,7 @@ JS_ENTRIES = [
     "src/{index,main,cli,server,router,routeTree.gen}.{js,ts,tsx,jsx}",
     "{,src/}{routes,pages,app}/**/*.{js,jsx,ts,tsx}",
     "{,src/}{middleware,instrumentation}.{js,ts}",
-    "{scripts,bin,test,tests,examples,e2e}/**/*.{js,mjs,cjs,ts,mts}",
+    "{scripts,test,tests,examples,e2e}/**/*.{js,mjs,cjs,ts,mts}",
     "{,src/}server/{routes,api,plugins,middleware,tasks}/**/*.{js,ts}",
     "**/*.{test,spec,stories,check}.{js,mjs,cjs,ts,tsx,jsx}",
     "**/*.config.{js,mjs,cjs,ts,mts}",
@@ -640,6 +640,22 @@ def knip_follows_imports(knip, off):
         return not knip_unused(knip, folder, folder, {**off, "entry": ["importer.js"], "project": ["*.js"]})
 
 
+def named_elsewhere(tree):
+    """A test for whether a file outside tests and documents, other than itself, names a file."""
+    others = [p for p in tree.own_files()
+              if not p.endswith(".md") and p != SETTINGS and not TEST_FILE.search(p)]
+
+    def named(path):
+        pure = PurePosixPath(path)
+        forms = [re.escape(pure.name)]
+        if pure.parent.name:
+            forms.append(re.escape(f"{pure.parent.name}/{pure.stem}"))
+        name = re.compile(rf"(?<![\w-])(?:{'|'.join(forms)})(?![\w-])")
+        return any(p != path and name.search(tree.text(p)) for p in others)
+
+    return named
+
+
 def unused_js_files(tree):
     packages = [PurePosixPath(p).parent for p in tree.own_files("package.json")
                 if PurePosixPath(p).name == "package.json" and not FIXTURE.search(p)]
@@ -653,6 +669,7 @@ def unused_js_files(tree):
     if not knip_follows_imports(knip, off):
         manifests = ", ".join((package / "package.json").as_posix() for package in packages)
         raise ToolError(f"knip read no import links, so it would report imported files as unused in {manifests}")
+    named = named_elsewhere(tree)
     # knip executes its configuration files, so it gets a copy that holds none of
     # the repository's own and runs with every plugin off.
     with tempfile.TemporaryDirectory() as copy:
@@ -678,6 +695,11 @@ def unused_js_files(tree):
             nested = [other.relative_to(package).as_posix() + "/**" for other in packages
                       if other != package and other.is_relative_to(package)]
             entries = list(expand(JS_ENTRIES))
+            # A package can hold unused files in bin/, so only a file something names is a command there:
+            # package.json's bin field, a workflow or another script. As an entry, it keeps what it imports used.
+            entries += [path.relative_to(package).as_posix()
+                        for path in map(PurePosixPath, tree.own_files(".js", ".mjs", ".cjs", ".ts", ".mts"))
+                        if path.is_relative_to(package / "bin") and named(path.as_posix())]
             for glob in expand(tree.settings.get("entry_files", [])):
                 if package.as_posix() == ".":
                     entries.append(glob)
@@ -691,20 +713,8 @@ def unused_js_files(tree):
             })
             flagged.update((package / file).as_posix() for file in unused)
 
-    places = []
-    others = [p for p in tree.own_files()
-              if not p.endswith(".md") and p != SETTINGS and not TEST_FILE.search(p)]
-    for path in sorted(flagged):
-        if tree.is_entry(path) or FIXTURE.search(path):
-            continue
-        pure = PurePosixPath(path)
-        forms = [re.escape(pure.name)]
-        if pure.parent.name:
-            forms.append(re.escape(f"{pure.parent.name}/{pure.stem}"))
-        named = re.compile(rf"(?<![\w-])(?:{'|'.join(forms)})(?![\w-])")
-        if not any(p != path and named.search(tree.text(p)) for p in others):
-            places.append(Place("unused-js-files", path, "No file imports or names this file"))
-    return places
+    return [Place("unused-js-files", path, "No file imports or names this file") for path in sorted(flagged)
+            if not (tree.is_entry(path) or FIXTURE.search(path) or named(path))]
 
 
 def extra(tree, script):

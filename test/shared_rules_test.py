@@ -210,6 +210,33 @@ class Rules(Repository):
         repo = self.repository(BASE, {"shop/sizes.py": code, "shop/main.py": "import shop.sizes\nprint(shop.sizes)\n"})
         self.assertEqual(self.places(repo)["new"], {("unused-python-code", "shop/sizes.py:label")})
 
+    def test_a_bin_file_is_unused_unless_something_runs_imports_or_declares_it(self):
+        """Intent: the check "reports a file under bin/ that nothing runs or imports", and "files named in
+        package.json's bin field, or declared in entry_files, still count as used"."""
+        log = "console.log('ok')\n"
+        head = {
+            "package.json": '{"name": "search-console-axi", "type": "module",'
+                            ' "bin": {"search-console-axi": "./dist/bin/search-console-axi.js"}}\n',
+            "tsconfig.json": '{"compilerOptions": {"module": "NodeNext", "rootDir": ".", "outDir": "dist"}}\n',
+            "bin/search-console-axi.ts": "#!/usr/bin/env node\nimport '../src/report.js'\n",
+            "src/report.ts": log,
+            ".github/workflows/ci.yml": CI + "      - run: node bin/verify-package.ts\n",
+            "bin/verify-package.ts": "import './package-files.js'\n",
+            "bin/package-files.ts": log,
+            "bin/live-lab.ts": "import '../src/lab-site.js'\n",
+            "src/lab-site.ts": log,
+            SETTINGS: "entry_files: [bin/live-lab.ts]\n",
+            # Unused files that import each other, as search-console-axi's three do.
+            "bin/indexing.ts": "import './auth.js'\n",
+            "bin/auth.ts": "import './setup-check.js'\n",
+            "bin/setup-check.ts": log,
+        }
+        self.assertEqual(self.places(self.repository(BASE, head))["new"], {
+            ("unused-js-files", "bin/auth.ts"),
+            ("unused-js-files", "bin/indexing.ts"),
+            ("unused-js-files", "bin/setup-check.ts"),
+        })
+
     def test_honest_look_alikes_pass(self):
         """Intent: the false alarms the plan measured do not stop a merge."""
         found = self.places(self.repository(BASE, HONEST))
